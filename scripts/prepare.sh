@@ -32,6 +32,26 @@ LOCK="$SRC/versions.lock.txt"
 
 note() { echo "$*" >> "$LOCK"; }
 
+# Забрать репозиторий на нужном ref. -b понимает ветку и тег, но не SHA.
+# Полный клон + checkout тоже не всегда спасает: коммит из прошлой сборки мог
+# выпасть из всех веток после force-push (так случилось с pershoot dev-susfs),
+# и в клон он уже не попадёт. GitHub и GitLab отдают такой коммит по полному
+# SHA напрямую, поэтому второй попыткой берём его через fetch.
+fetch_ref() {
+    local repo="$1" ref="$2" dir="$3"
+    git clone --depth=1 -b "$ref" "$repo" "$dir" 2>/dev/null && return 0
+    rm -rf "$dir"
+    git init -q "$dir"
+    if git -C "$dir" fetch -q --depth=1 "$repo" "$ref"; then
+        git -C "$dir" checkout -q --detach FETCH_HEAD
+        return 0
+    fi
+    # Короткий SHA fetch не принимает — тогда полный клон.
+    rm -rf "$dir"
+    git clone "$repo" "$dir"
+    git -C "$dir" checkout --detach "$ref"
+}
+
 # Патчи пишутся под конкретную базу GKI, а база двигается: между 6.6.77 и 6.6.118
 # контекст вокруг однострочных правок успевает разъехаться. Поэтому применяем
 # лесенкой, от строгого к терпимому, и запоминаем, каким способом легло —
@@ -102,12 +122,7 @@ if [[ "$VARIANT" != vanilla ]]; then
     fi
     echo "==> подключаю KernelSU-Next ($KSU_NEXT_REF)"
     if [[ ! -d "$SRC/KernelSU-Next" ]]; then
-        # -b понимает ветку и тег, но не голый SHA, а его можно передать входным
-        # параметром workflow. Поэтому при неудаче клонируем целиком и отцепляемся.
-        git clone --depth=1 -b "$KSU_NEXT_REF" "$KSU_NEXT_REPO" "$SRC/KernelSU-Next" 2>/dev/null || {
-            git clone "$KSU_NEXT_REPO" "$SRC/KernelSU-Next"
-            git -C "$SRC/KernelSU-Next" checkout --detach "$KSU_NEXT_REF"
-        }
+        fetch_ref "$KSU_NEXT_REPO" "$KSU_NEXT_REF" "$SRC/KernelSU-Next"
     fi
     KSU_SHA="$(git -C "$SRC/KernelSU-Next" rev-parse HEAD)"
     note "kernelsu_next: $KSU_SHA ($KSU_NEXT_REF)"
@@ -167,10 +182,7 @@ if [[ "$VARIANT" == ksunext-susfs ]]; then
         echo "==> подключаю susFS ($SUSFS_REF)"
         SUSFS_DIR="$SRC/susfs4ksu"
         if [[ ! -d "$SUSFS_DIR" ]]; then
-            git clone --depth=1 -b "$SUSFS_REF" "$SUSFS_REPO" "$SUSFS_DIR" 2>/dev/null || {
-                git clone "$SUSFS_REPO" "$SUSFS_DIR"
-                git -C "$SUSFS_DIR" checkout --detach "$SUSFS_REF"
-            }
+            fetch_ref "$SUSFS_REPO" "$SUSFS_REF" "$SUSFS_DIR"
         fi
         note "susfs4ksu: $(git -C "$SUSFS_DIR" rev-parse HEAD) ($SUSFS_REF)"
     fi
