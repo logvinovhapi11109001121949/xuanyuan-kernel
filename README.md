@@ -78,7 +78,7 @@ TEE. Ключи keystore привязываются к этому значени
 ```bash
 scripts/stock-kernel-string.sh стоковый-boot.img   # что объявляет сток
 scripts/set-boot-patchlevel.sh boot.img            # что объявляет наш образ
-scripts/set-boot-patchlevel.sh boot.img 2026-02-01 # поправить на месте
+scripts/set-boot-patchlevel.sh boot.img ГГГГ-ММ-ДД # поправить на месте
 ```
 
 Делать это стоит перед прошивкой **любого** образа, включая чужие сборки:
@@ -100,10 +100,39 @@ scripts/set-boot-patchlevel.sh boot.img 2026-02-01 # поправить на м�
    Скрипт печатает `GKI_COMMON_REF`, `KERNEL_BASE_VERSION`, строки для
    `uname -r` / `uname -v` и объявленный уровень патча.
 
-2. Обновить `config/versions.env`.
+2. Обновить `config/versions.env`. `GKI_COMMON_REF` записывать **полным**
+   SHA (раскрыть короткий можно через
+   `https://android.googlesource.com/kernel/common/+/<короткий>?format=JSON`):
+   по короткому googlesource коммит не отдаёт, и `setup-source.sh` уходит
+   выкачивать всю историю `common/`.
 
-3. Запустить workflow. Точные коммиты, из которых собран каждый вариант,
+3. Снять контейнер нового стока в `device/`:
+
+   ```bash
+   scripts/extract-boot-template.sh boot.img device/xuanyuan
+   ```
+
+   Проверка: стоковое ядро, вложенное обратно через `repack-boot.sh`, должно
+   дать образ, побайтово равный стоковому `boot.img`.
+
+4. Запустить workflow. Точные коммиты, из которых собран каждый вариант,
    попадают в `versions.lock.txt` рядом с образами.
+
+### Обновление KernelSU-Next и susFS
+
+* Вариант `ksunext-susfs` берёт KSU-Next из форка pershoot, в который вшита
+  KSU-сторона susFS. Поэтому `KSU_NEXT_SUSFS_REF` и `SUSFS_REF` меняются
+  только **парой одной эпохи**: новая KSU-сторона вызывает функции susFS,
+  которых нет в старом ядерном патче, и ядро не собирается.
+* Оба ref держать полными SHA: ветку `dev-susfs` переписывают force-push'ем,
+  а `prepare.sh` забирает такой коммит напрямую через `git fetch`.
+* Менеджер и `ksud` должны говорить с ядром на одной версии UAPI
+  (`KERNEL_SU_UAPI_VERSION` в `uapi/supercall.h` KSU-Next), иначе менеджер
+  отключает управление рутом. Если ядро собрано с ветки `dev`, релизный
+  менеджер не подойдёт — нужен артефакт `manager` из «Build Manager CI»
+  официального KSU-Next для того же коммита. Порядок на телефоне: сначала
+  `/data/adb/ksud` из этого APK (`lib/arm64-v8a/libksud.so`, контекст
+  `u:object_r:ksu_file:s0`), затем прошивка ядра, затем сам менеджер.
 
 ## Локальная сборка
 
