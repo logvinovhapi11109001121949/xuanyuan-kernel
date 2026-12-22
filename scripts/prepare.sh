@@ -199,6 +199,40 @@ if [[ "$VARIANT" == ksunext-susfs ]]; then
     cat "$ROOT/config/fragments/susfs.config" >> "$COMMON/arch/arm64/configs/gki_defconfig"
 fi
 
+# ── Baseband Guard ───────────────────────────────────────────────────────────
+# LSM-модуль (vc-teahouse/Baseband-guard): блокирует запись в модемные и
+# загрузочные разделы на уровне ядра. Только для ksunext-susfs — боевой вариант.
+# CONFIG_BBG и CONFIG_LSM добавляются фрагментом bbg.config. sepatch не нужен:
+# он только для ядер до 5.1 (без DEFINE_LSM), у нас 6.6 — модуль сам выставит
+# BBG_USE_DEFINE_LSM через собственный Makefile.
+if [[ "$VARIANT" == ksunext-susfs ]]; then
+    echo "==> подключаю Baseband Guard ($BBG_REF)"
+    BBG_SRC_DIR="$SRC/Baseband-guard"
+    [[ -d "$BBG_SRC_DIR" ]] || fetch_ref "$BBG_REPO" "$BBG_REF" "$BBG_SRC_DIR"
+    note "baseband_guard: $BBG_REF ($BBG_REPO)"
+
+    # По апстримному setup.sh: модуль живёт в common/Baseband-guard,
+    # security/baseband-guard -> ../Baseband-guard. Копируем без .git, чтобы не
+    # путать version-stamp Kleaf (как с KernelSU-Next).
+    rm -rf "$COMMON/Baseband-guard"
+    cp -a "$BBG_SRC_DIR" "$COMMON/Baseband-guard"
+    rm -rf "$COMMON/Baseband-guard/.git"
+
+    BBG_SYMLINK="$COMMON/security/baseband-guard"
+    rm -f "$BBG_SYMLINK"
+    ln -sfn ../Baseband-guard "$BBG_SYMLINK"
+
+    if ! grep -q 'baseband-guard' "$COMMON/security/Makefile"; then
+        printf '\nobj-$(CONFIG_BBG) += baseband-guard/\n' >> "$COMMON/security/Makefile"
+    fi
+    if ! grep -q 'security/baseband-guard/Kconfig' "$COMMON/security/Kconfig"; then
+        printf '\nsource "security/baseband-guard/Kconfig"\n' >> "$COMMON/security/Kconfig"
+    fi
+    if ! grep -q 'CONFIG_BBG=' "$COMMON/arch/arm64/configs/gki_defconfig"; then
+        cat "$ROOT/config/fragments/bbg.config" >> "$COMMON/arch/arm64/configs/gki_defconfig"
+    fi
+fi
+
 # ── Патчи репозитория ────────────────────────────────────────────────────────
 echo "==> накладываю патчи по series/$VARIANT"
 while read -r line; do
